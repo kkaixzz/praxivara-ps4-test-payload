@@ -1,0 +1,56 @@
+name: Build PS4 payload
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      PS4_PAYLOAD_SDK: /opt/ps4-payload-sdk
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 make unzip curl
+
+      - name: Install ps4-payload-sdk (latest release)
+        run: |
+          curl -fL -o /tmp/ps4-payload-sdk.zip \
+            https://github.com/ps4-payload-dev/sdk/releases/latest/download/ps4-payload-sdk.zip
+          sudo unzip -q -d /opt /tmp/ps4-payload-sdk.zip
+          ls -la "$PS4_PAYLOAD_SDK" "$PS4_PAYLOAD_SDK/toolchain"
+
+      - name: Build praxivara-test.elf
+        run: make
+
+      - name: Show build output
+        run: |
+          ls -l praxivara-test.elf
+          file praxivara-test.elf || true
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: praxivara-test-elf
+          path: praxivara-test.elf
+          if-no-files-found: error
+
+      - name: Publish GitHub Release v1.0
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: v1.0 - Test from praxivara
+          body: |
+            PS4 test payload (ELF). Shows the notification "Test from praxivara".
+            Send it to an ELF loader listening on port 9021. See the README.
+          files: praxivara-test.elf
