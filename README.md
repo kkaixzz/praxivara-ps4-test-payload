@@ -1,108 +1,71 @@
 # praxivara-ps4-test-payload
 
-A tiny PS4 homebrew payload built with John Tornblom's open-source
-[ps4-payload-sdk](https://github.com/ps4-payload-dev/sdk). When it runs on a
-jailbroken PS4 it shows a system notification popup that says:
+A minimal PS4 homebrew payload. On a jailbroken PS4 it pops up the system
+notification **"Test from praxivara"** and exits.
 
-> **Test from praxivara**
+Built automatically by GitHub Actions with the open-source
+[ps4-payload-sdk](https://github.com/ps4-payload-dev/sdk).
 
-and then exits. It is meant as a simple "hello world" to check that your
-loading chain works.
+## Download
 
-The build produces **two files** with the same behaviour:
+**payload.bin** (for Payload Guest):
+https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/payload.bin
 
-| File | Type | Load it with |
-| --- | --- | --- |
-| `praxivara-test.bin` | raw binary payload | **Payload Guest** or GoldHEN's BinLoader (port 9090) |
-| `praxivara-test.elf` | ELF payload | an ELF loader: elfldr (port 9021), or GoldHEN's BinLoader if your version accepts ELFs |
+All files: [Releases → v1.0](https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/tag/v1.0)
 
-> **Setup note: getting the .bin into the release.** CI runs from `.github/workflows/build.yml`.
-> The up-to-date workflow (builds **and publishes both files**) is
-> [`workflow-template/build.yml`](workflow-template/build.yml). If `.github/workflows/build.yml`
-> is the older ELF-only version, open it on GitHub, click the pencil (Edit), replace everything with
-> the contents of `workflow-template/build.yml`, and commit to `main`. The build then runs
-> automatically (or from **Actions** > *Build PS4 payload* > *Run workflow*) and attaches
-> `praxivara-test.elf` and `praxivara-test.bin` to release `v1.0`.
+## Load payload.bin with Payload Guest
 
-## 1. Download
+1. Jailbreak the PS4 with GoldHEN and enable **Settings → GoldHEN → BinLoader Server**
+   (Payload Guest sends payloads to GoldHEN's BinLoader on 127.0.0.1:9090).
+2. Put `payload.bin` where Payload Guest looks for payloads:
+   - USB drive (FAT32/exFAT): a folder named `payloads` in the root → `/payloads/payload.bin`, or
+   - internal drive: `/data/payloads/payload.bin` (e.g. copy it over FTP).
+3. Open **Payload Guest**, pick **payload** from the list and run it.
+4. The notification "Test from praxivara" appears.
 
-Open the **[Releases](../../releases)** page (release `v1.0`) and download:
-
-- `https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/praxivara-test.bin`
-- `https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/praxivara-test.elf`
-
-## 2a. Load the .bin with Payload Guest (easiest)
-
-Payload Guest lists every `.bin` it finds in `/data/payloads/` (internal drive) or in a
-`payloads` folder on a USB drive, and sends the one you pick to GoldHEN's BinLoader
-(127.0.0.1:9090).
-
-1. Jailbreak the console and start **GoldHEN**. Then go to **Settings > GoldHEN** and turn on **Enable BinLoader Server**.
-2. Copy `praxivara-test.bin` to the console, either way works:
-   - **USB:** on a FAT32 or exFAT USB drive, create a folder named `payloads` at the root, put the file in it, and plug the drive into the PS4.
-   - **Internal drive:** upload the file over FTP (e.g. GoldHEN's FTP server) to `/data/payloads/`.
-3. Open **Payload Guest**. *praxivara-test* shows up in the list. Select it.
-4. The notification **"Test from praxivara"** pops up.
-
-## 2b. Or send the .bin from a PC
-
-With GoldHEN's BinLoader enabled (step 1 above), send the file from a PC on the same network:
+Without Payload Guest you can send it from a PC on the same network:
 
 ```sh
-socat -t 99999999 - TCP:<PS4-IP>:9090 < praxivara-test.bin
-# or: nc -q0 <PS4-IP> 9090 < praxivara-test.bin
-# or, with the SDK installed: make test-bin PS4_HOST=<PS4-IP>
+socat -t 99999999 - TCP:<PS4-IP>:9090 < payload.bin
+# or: nc -q0 <PS4-IP> 9090 < payload.bin
 ```
 
-You can find the PS4's IP under Settings > Network > View Connection Status.
+## How the .bin is made (not a naive objcopy)
 
-## 2c. Run the .elf through an ELF loader
+A `.bin` payload is raw code: the bin loader copies it into memory and jumps to
+byte 0. SDK ELFs are position-independent, split into page-aligned segments
+and need relocations, so `objcopy -O binary` on the ELF alone would not run.
+Instead (the same method the SDK author uses to ship `elfldr.bin`):
 
-Payload Guest itself only lists `.bin` files. To run the `.elf`:
+1. `main.c` is built into `praxivara-test.elf` with the SDK.
+2. The ELF is embedded as a byte array into `bootstrap-bin.c`, a tiny
+   loader that maps memory, copies the ELF segments, applies relocations and
+   calls the ELF's entry point (the SDK start-up code then resolves
+   `sceKernelSendNotificationRequest`).
+3. `bin_x86_64.x` links the bootstrap so its entry `bin_entry()` is at
+   offset 0, and `objcopy -O binary --only-section=.text` writes `payload.bin`.
 
-- **GoldHEN:** recent GoldHEN releases' BinLoader (port 9090) also accepts ELF payloads. With the BinLoader enabled, run
-  `socat -t 99999999 - TCP:<PS4-IP>:9090 < praxivara-test.elf`.
-  If your GoldHEN version rejects it, use elfldr instead.
-- **elfldr:** first load the [elfldr](https://github.com/ps4-payload-dev/elfldr) payload (`elfldr.bin`, e.g. through
-  Payload Guest or the BinLoader). It then listens on **port 9021**:
-  `socat -t 99999999 - TCP:<PS4-IP>:9021 < praxivara-test.elf` (or `make test PS4_HOST=<PS4-IP>`).
+## The .elf (optional)
 
-## How the .bin is made
+`praxivara-test.elf` runs through an ELF loader (elfldr on port 9021):
+`socat -t 99999999 - TCP:<PS4-IP>:9021 < praxivara-test.elf`
 
-SDK ELFs are position independent, split into page-aligned segments and need
-relocations, so a plain `objcopy -O binary` of the ELF would not start at the entry
-point and would not run. Instead the build follows the method the SDK author uses
-to ship `elfldr.bin`:
-
-1. `praxivara-test.elf` is built normally.
-2. The ELF is embedded as a byte array (`payload_elf.c`, generated with `od`).
-3. `bootstrap-bin.c`, a tiny in-memory ELF loader, maps the segments, applies the
-   relocations and calls the ELF entry point.
-4. It is linked with `bin_x86_64.x` so `bin_entry()` is at byte 0, then
-   `objcopy -O binary --only-section=.text` writes the flat `praxivara-test.bin`.
-
-## Build it yourself
+## Build locally
 
 ```sh
-sudo apt-get install clang-18 lld-18 make unzip curl
-wget https://github.com/ps4-payload-dev/sdk/releases/latest/download/ps4-payload-sdk.zip
-sudo unzip -d /opt ps4-payload-sdk.zip
-export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
-make          # -> praxivara-test.elf + praxivara-test.bin
+export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk   # unzip the SDK release here
+make                                           # -> payload.bin, praxivara-test.elf
+make test-bin PS4_HOST=<PS4-IP>                # send payload.bin to port 9090
 ```
 
 ## Files
 
-| File | Purpose |
-| --- | --- |
-| `main.c` | The payload: sends the notification (commented) |
-| `Makefile` | Builds the `.elf` and the `.bin` |
-| `bootstrap-bin.c` | Stub that turns the ELF into a raw `.bin` (adapted from elfldr) |
-| `bin_x86_64.x` | Linker script for the flat `.bin` (entry at offset 0) |
-| `workflow-template/build.yml` | Current CI workflow. Copy it into `.github/workflows/build.yml`. It builds both files, uploads them as artifacts and attaches them to release `v1.0` |
+- `main.c` – the payload (sends the notification)
+- `bootstrap-bin.c`, `bin_x86_64.x` – turn the ELF into a raw `payload.bin`
+- `Makefile` – build rules
+- `ci-publish-bin.sh` – in GitHub Actions, attaches `payload.bin` to release v1.0
+- `.github/workflows/build.yml` – CI build; `workflow-template/build.yml` is an optional updated version
 
-## Notes
+Untested on real hardware. Use at your own risk.
 
-- Not yet run on a console. Running it requires a jailbroken PS4 on a firmware supported by the SDK (see its README).
-- Use only on your own console. Not affiliated with Sony.
-- The SDK, and the `bootstrap-bin.c` and `bin_x86_64.x` adapted from elfldr, are GPLv3+.
+`bootstrap-bin.c` and `bin_x86_64.x` are adapted from ps4-payload-dev/elfldr (GPLv3+).
