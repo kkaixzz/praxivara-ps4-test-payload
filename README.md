@@ -1,71 +1,36 @@
-# praxivara-ps4-test-payload
+# Praxivara PS4 test payload
 
-A minimal PS4 homebrew payload. On a jailbroken PS4 it pops up the system
-notification **"Test from praxivara"** and exits.
+A small user-mode homebrew test for an already configured PS4. It first tries to write `/data/praxivara-test.txt` containing exactly `Test from praxivara`, then tries to display **Test from praxivara** as a system notification. It does not install or configure a loader.
 
-Built automatically by GitHub Actions with the open-source
-[ps4-payload-sdk](https://github.com/ps4-payload-dev/sdk).
+## Downloads
 
-## Download
+- [GitHub Release v1.0](https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/tag/v1.0)
+- [`payload.bin`](https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/payload.bin) — raw binary for a compatible BinLoader, e.g. the one Payload Guest commonly sends to on local port 9090.
+- [`praxivara-test.elf`](https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/praxivara-test.elf) — ELF for a compatible ELF loader. The filename is `praxivara-test.elf`, not `payload.elf`.
 
-**payload.bin** (for Payload Guest):
-https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/download/v1.0/payload.bin
+## Retest `payload.bin` using Payload Guest
 
-All files: [Releases → v1.0](https://github.com/kkaixzz/praxivara-ps4-test-payload/releases/tag/v1.0)
+1. Replace `/data/payloads/payload.bin` with the fresh download. If `/data/praxivara-test.txt` already exists, move it aside so it cannot be mistaken for a fresh result.
+2. In Payload Guest, refresh the list if necessary and run `payload.bin` with your existing BinLoader active.
+3. Look for the toast `Test from praxivara`, then use your usual file browser or FTP connection to check `/data/praxivara-test.txt`. A fresh marker confirms the binary reached the file write even if no toast appears. No marker does not distinguish between the binary never running and the loader context denying file access. “Payload received from 127.0.0.1” is a receive acknowledgment, not execution confirmation.
 
-## Load payload.bin with Payload Guest
-
-1. Jailbreak the PS4 with GoldHEN and enable **Settings → GoldHEN → BinLoader Server**
-   (Payload Guest sends payloads to GoldHEN's BinLoader on 127.0.0.1:9090).
-2. Put `payload.bin` where Payload Guest looks for payloads:
-   - USB drive (FAT32/exFAT): a folder named `payloads` in the root → `/payloads/payload.bin`, or
-   - internal drive: `/data/payloads/payload.bin` (e.g. copy it over FTP).
-3. Open **Payload Guest**, pick **payload** from the list and run it.
-4. The notification "Test from praxivara" appears.
-
-Without Payload Guest you can send it from a PC on the same network:
+For the ELF, start an already configured compatible ELF loader (e.g., elfldr). From a computer on the same network, send it to the ELF loader, not the BinLoader:
 
 ```sh
-socat -t 99999999 - TCP:<PS4-IP>:9090 < payload.bin
-# or: nc -q0 <PS4-IP> 9090 < payload.bin
+socat -t 99999999 - TCP:PS4_IP:9021 < praxivara-test.elf
 ```
 
-## How the .bin is made (not a naive objcopy)
+Replace `PS4_IP` with the console's actual address and use the actual port if your ELF loader is configured differently. Payload Guest lists `.bin` files; seeing `elfldr.bin` in its list does not show whether that loader is running.
 
-A `.bin` payload is raw code: the bin loader copies it into memory and jumps to
-byte 0. SDK ELFs are position-independent, split into page-aligned segments
-and need relocations, so `objcopy -O binary` on the ELF alone would not run.
-Instead (the same method the SDK author uses to ship `elfldr.bin`):
+## Build and compatibility
 
-1. `main.c` is built into `praxivara-test.elf` with the SDK.
-2. The ELF is embedded as a byte array into `bootstrap-bin.c`, a tiny
-   loader that maps memory, copies the ELF segments, applies relocations and
-   calls the ELF's entry point (the SDK start-up code then resolves
-   `sceKernelSendNotificationRequest`).
-3. `bin_x86_64.x` links the bootstrap so its entry `bin_entry()` is at
-   offset 0, and `objcopy -O binary --only-section=.text` writes `payload.bin`.
-
-## The .elf (optional)
-
-`praxivara-test.elf` runs through an ELF loader (elfldr on port 9021):
-`socat -t 99999999 - TCP:<PS4-IP>:9021 < praxivara-test.elf`
-
-## Build locally
+Install the open-source [PS4 Payload SDK](https://github.com/ps4-payload-dev/sdk) and its dependencies, plus GNU `readelf` (from binutils), then run:
 
 ```sh
-export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk   # unzip the SDK release here
-make                                           # -> payload.bin, praxivara-test.elf
-make test-bin PS4_HOST=<PS4-IP>                # send payload.bin to port 9090
+export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
+make
 ```
 
-## Files
+Both formats come from `main.c`. The ELF uses SDK startup and the libkernel `sceKernelSendNotificationRequest` function. The raw `.bin` no longer embeds an ELF or starts the SDK runtime. It performs ordinary user-mode file I/O, sending the same request format to `/dev/notification0`, the user-mode toast endpoint described by [PS4-Notify](https://github.com/OSM-Made/PS4-Notify). The linker asserts that entry is at byte zero, and the build rejects non-relative input relocations and any remaining linked relocations. It assumes a callable x86-64 entry and the loader process's existing access to the file and notification device; it does not change permissions.
 
-- `main.c` – the payload (sends the notification)
-- `bootstrap-bin.c`, `bin_x86_64.x` – turn the ELF into a raw `payload.bin`
-- `Makefile` – build rules
-- `ci-publish-bin.sh` – in GitHub Actions, attaches `payload.bin` to release v1.0
-- `.github/workflows/build.yml` – CI build; `workflow-template/build.yml` is an optional updated version
-
-Untested on real hardware. Use at your own risk.
-
-`bootstrap-bin.c` and `bin_x86_64.x` are adapted from ps4-payload-dev/elfldr (GPLv3+).
+Compilation and layout checks do not prove runtime behavior. Firmware 14.00 is listed but not marked confirmed by the SDK upstream. The revised raw build needs a hardware retest on the actual loader.
