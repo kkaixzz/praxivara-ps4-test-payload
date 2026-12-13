@@ -1,1 +1,4 @@
 *.elf
+*.bin
+*.o
+payload_elf.c

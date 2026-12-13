@@ -1,3 +1,6 @@
+# NOTE: GitHub only runs this from .github/workflows/build.yml.
+# Replace the contents of .github/workflows/build.yml with this file.
+
 name: Build PS4 payload
 
 on:
@@ -5,6 +8,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# contents: write is needed to create the GitHub Release.
 permissions:
   contents: write
 
@@ -20,7 +24,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 make unzip curl
+          sudo apt-get install -y clang-18 lld-18 make unzip curl file
 
       - name: Install ps4-payload-sdk (latest release)
         run: |
@@ -29,19 +33,24 @@ jobs:
           sudo unzip -q -d /opt /tmp/ps4-payload-sdk.zip
           ls -la "$PS4_PAYLOAD_SDK" "$PS4_PAYLOAD_SDK/toolchain"
 
-      - name: Build praxivara-test.elf
+      - name: Build praxivara-test.elf and praxivara-test.bin
         run: make
 
-      - name: Show build output
+      - name: Check build output
         run: |
-          ls -l praxivara-test.elf
-          file praxivara-test.elf || true
+          ls -l praxivara-test.elf praxivara-test.bin
+          file praxivara-test.elf praxivara-test.bin
+          test -s praxivara-test.bin
+          # first bytes of the .bin = start of bin_entry (code, not 7f 45 4c 46 / ELF)
+          od -A x -t x1 -N 32 praxivara-test.bin
 
-      - name: Upload workflow artifact
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: praxivara-test-elf
-          path: praxivara-test.elf
+          name: praxivara-test-payloads
+          path: |
+            praxivara-test.elf
+            praxivara-test.bin
           if-no-files-found: error
 
       - name: Publish GitHub Release v1.0
@@ -51,6 +60,10 @@ jobs:
           tag_name: v1.0
           name: v1.0 - Test from praxivara
           body: |
-            PS4 test payload (ELF). Shows the notification "Test from praxivara".
-            Send it to an ELF loader listening on port 9021. See the README.
-          files: praxivara-test.elf
+            PS4 test payload. Shows the notification "Test from praxivara".
+            - praxivara-test.bin: raw payload for Payload Guest / GoldHEN BinLoader (port 9090)
+            - praxivara-test.elf: ELF payload for an ELF loader (elfldr port 9021)
+            See the README for loading instructions.
+          files: |
+            praxivara-test.elf
+            praxivara-test.bin
